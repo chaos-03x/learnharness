@@ -150,6 +150,8 @@ dmg:
       y: 190
       type: link
       path: /Applications
+# Refuse cross-packaging a native standalone server for another macOS arch.
+beforePack: scripts/before-pack.cjs
 afterPack: scripts/after-pack.cjs
 win:
   icon: build/icon.ico

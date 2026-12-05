@@ -1,0 +1,75 @@
+name: Build macOS Intel (x64)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-intel-x64-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NEXT_TELEMETRY_DISABLED: "1"
+
+jobs:
+  build:
+    name: macOS x64 unsigned DMG
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          cache: npm
+
+      - run: npm ci
+      - run: npm run plugins:setup
+
+      - name: Native renderer smoke (x64)
+        env:
+          NODE_ENV: test
+          ELECTRON_RUN_AS_NODE: "1"
+        run: npx electron --import tsx --test tests/pdf-native-render.test.ts tests/pdf-ops.test.ts tests/svg-native-render.test.ts tests/browser-service.test.ts
+
+      - run: npm run build
+      - run: node scripts/smoke-provider-runtime.mjs
+      - run: node scripts/build-server.mjs
+      - run: node scripts/smoke-server.mjs --electron
+
+      - name: Package unsigned Intel DMG
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: npx electron-builder --config electron-builder.mac-x64.yml --mac --x64 --config.mac.identity=null --config.mac.notarize=false --publish never
+
+      - name: Verify x64 payload
+        run: |
+          set -euo pipefail
+          app="$(find dist -maxdepth 2 -type d -name 'LearnHarness.app' | head -n 1)"
+          test -n "$app"
+          echo "App: $app"
+          file "$app/Contents/MacOS/LearnHarness"
+          file "$app/Contents/MacOS/LearnHarness" | grep -q 'x86_64'
+          native_list="$(find "$app/Contents/Resources/server/standalone" -name '*.node' -exec file {} +)"
+          echo "$native_list"
+          if echo "$native_list" | grep 'arm64' | grep -v 'x86_64'; then
+            echo "Found an arm64-only native module in the x64 payload"
+            exit 1
+          fi
+          ls -lh dist/*.dmg dist/*.zip
+
+      - name: Upload unsigned Intel installers
+        uses: actions/upload-artifact@v7
+        with:
+          name: learnharness-macos-intel-x64
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            dist/*.dmg
+            dist/*.zip
+            dist/*.blockmap
